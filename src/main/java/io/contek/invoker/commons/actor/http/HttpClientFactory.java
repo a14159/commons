@@ -22,7 +22,7 @@ public final class HttpClientFactory implements IHttpClientFactory {
 
   private HttpClientFactory() {
     // A dead peer never answers a close frame; the default 60s wait would delay the reconnect.
-    baseClient = new OkHttpClient.Builder().webSocketCloseTimeout(Duration.ofSeconds(1)).build();
+    baseClient = new OkHttpClient.Builder().webSocketCloseTimeout(Duration.ofSeconds(2)).build();
     // Deriving this template preserves the base client's dispatcher and connection pool.
     tcpBaseClient =
         baseClient
