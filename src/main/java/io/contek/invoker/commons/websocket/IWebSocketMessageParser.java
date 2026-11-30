@@ -12,4 +12,6 @@ public interface IWebSocketMessageParser {
   AnyWebSocketMessage parse(ByteString bytes);
 
   void register(IWebSocketComponent component);
+
+  default void unregister(IWebSocketComponent component) {}
 }

@@ -26,6 +26,9 @@ public abstract class BaseWebSocketChannel<
   @GuardedBy("stateLock")
   private SubscriptionState state = UNSUBSCRIBED;
   private final List<ISubscribingConsumer<Data>> consumers = new ArrayList<>();
+  // The API that attaches this channel again when a consumer is added; null while attached.
+  @GuardedBy("consumers")
+  private BaseWebSocketApi detachedFrom;
 
   protected BaseWebSocketChannel(Id id) {
     this.id = id;
@@ -37,11 +40,47 @@ public abstract class BaseWebSocketChannel<
 
   @Override
   public final void addConsumer(ISubscribingConsumer<Data> consumer) {
+    BaseWebSocketApi api;
     synchronized (consumers) {
       synchronized (stateLock) {
         consumer.onStateChange(state);
       }
       consumers.add(consumer);
+      api = detachedFrom;
+    }
+    if (api == null) {
+      return;
+    }
+    // Not attached here: the caller may be a callback that holds the lock on the consumers of another channel, which
+    // the API takes while holding the one on its components.
+    try {
+      api.attachLater(this);
+    } catch (RuntimeException e) {
+      synchronized (consumers) {
+        consumers.remove(consumer);
+      }
+      throw e;
+    }
+  }
+
+  /** Called by the API, which then drops this channel if the result is true. */
+  final boolean detach(BaseWebSocketApi api) {
+    synchronized (consumers) {
+      consumers.removeIf(filterTerminated);
+      synchronized (stateLock) {
+        if (!consumers.isEmpty() || state != UNSUBSCRIBED) {
+          return false;
+        }
+      }
+      reset(); // a detached channel does not hear of disconnects
+      detachedFrom = api;
+      return true;
+    }
+  }
+
+  final void attached() {
+    synchronized (consumers) {
+      detachedFrom = null;
     }
   }
 
@@ -154,12 +193,12 @@ public abstract class BaseWebSocketChannel<
   private void setState(SubscriptionState state) {
     synchronized (consumers) {
       synchronized (stateLock) {
+        this.state = state; // first, so that it also holds if a consumer throws
         // noinspection ALL
         for (int i = 0, consumersSize = consumers.size(); i < consumersSize; i++) {
           ISubscribingConsumer<Data> consumer = consumers.get(i);
           consumer.onStateChange(state);
         }
-        this.state = state;
       }
     }
   }

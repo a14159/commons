@@ -1,6 +1,8 @@
 package io.contek.invoker.commons.websocket;
 
 import is.fm.util.TinyBitSet;
+import org.apache.logging.log4j.LogManager;
+import org.apache.logging.log4j.Logger;
 
 import javax.annotation.concurrent.NotThreadSafe;
 import java.util.ArrayList;
@@ -11,6 +13,10 @@ import static io.contek.invoker.commons.websocket.ConsumerState.TERMINATED;
 
 @NotThreadSafe
 final class WebSocketComponentManager {
+
+  private static final Logger log = LogManager.getLogger(WebSocketComponentManager.class);
+
+  private static final int MAX_COMPONENTS = 63; // refresh() uses a bit set
 
   private final List<IWebSocketComponent> active = new ArrayList<>(16);
   private final List<IWebSocketComponent> idle = new ArrayList<>(16);
@@ -33,14 +39,38 @@ final class WebSocketComponentManager {
 
   private final ComponentFilterPredicate removePredicate = new ComponentFilterPredicate();
 
+  boolean contains(IWebSocketComponent component) {
+    return contains(active, component) || contains(idle, component);
+  }
+
+  // By identity, as distinct components may be equal.
+  private static boolean contains(List<IWebSocketComponent> components, IWebSocketComponent component) {
+    for (int i = 0, size = components.size(); i < size; i++) {
+      if (components.get(i) == component) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  boolean isFull() {
+    return active.size() + idle.size() >= MAX_COMPONENTS;
+  }
+
   void attach(IWebSocketComponent component) {
+    if (isFull())
+      throw new IllegalStateException("Too many components added to a ComponentManager");
     switch (component.getState()) {
       case ACTIVE -> active.add(component);
       case IDLE -> idle.add(component);
       default -> throw new IllegalStateException(component.getState().name());
     }
-    if (active.size() + idle.size() > 63)
-      throw new IllegalStateException("Too many components added to a ComponentManager");
+  }
+
+  void remove(IWebSocketComponent component) {
+    if (!active.removeIf(next -> next == component)) {
+      idle.removeIf(next -> next == component);
+    }
   }
 
   void refresh() {
@@ -78,6 +108,16 @@ final class WebSocketComponentManager {
     }
   }
 
+  /** Removes the channels without consumers, which attach again when one is added. */
+  void detachUnused(BaseWebSocketApi api, IWebSocketMessageParser parser) {
+    for (int i = idle.size() - 1; i >= 0; i--) {
+      if (idle.get(i) instanceof BaseWebSocketChannel<?, ?, ?> channel && channel.detach(api)) {
+        idle.remove(i);
+        parser.unregister(channel);
+      }
+    }
+  }
+
   void heartbeat(WebSocketSession session) {
       // noinspection ALL
       for (int i = 0, activeSize = active.size(); i < activeSize; i++) {
@@ -103,10 +143,20 @@ final class WebSocketComponentManager {
   }
 
   void afterDisconnect() {
-    active.forEach(IWebSocketListener::afterDisconnect);
-    active.removeIf(component -> component.getState() == TERMINATED);
+    afterDisconnect(active);
+    afterDisconnect(idle);
+  }
 
-    idle.forEach(IWebSocketListener::afterDisconnect);
-    idle.removeIf(component -> component.getState() == TERMINATED);
+  // Every component has to hear of it, or it would not subscribe again: iterates over a copy, as callbacks may attach
+  // or detach components, and goes on after a failed one.
+  private static void afterDisconnect(List<IWebSocketComponent> components) {
+    for (IWebSocketComponent component : List.copyOf(components)) {
+      try {
+        component.afterDisconnect();
+      } catch (RuntimeException e) {
+        log.error("Component {} failed to handle the disconnect.", component, e);
+      }
+    }
+    components.removeIf(component -> component.getState() == TERMINATED);
   }
 }

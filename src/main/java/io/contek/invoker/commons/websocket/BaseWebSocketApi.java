@@ -17,6 +17,9 @@ import javax.annotation.concurrent.ThreadSafe;
 import java.io.EOFException;
 import java.io.IOException;
 import java.net.SocketTimeoutException;
+import java.util.Collections;
+import java.util.IdentityHashMap;
+import java.util.Set;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.ScheduledFuture;
 import java.util.concurrent.TimeUnit;
@@ -52,6 +55,11 @@ public abstract class BaseWebSocketApi implements IWebSocketApi, AutoCloseable {
   @GuardedBy("scheduleLock")
   private ScheduledFuture<?> schedule;
   private final WebSocketComponentManager components = new WebSocketComponentManager();
+  // Detached channels that got a consumer, for the heartbeat to attach. By identity, as distinct ones may be equal.
+  private final Set<BaseWebSocketChannel<?, ?, ?>> pendingChannels =
+      Collections.synchronizedSet(Collections.newSetFromMap(new IdentityHashMap<>()));
+  @GuardedBy("components")
+  private boolean pendingBlocked;
   private final AtomicBoolean closed = new AtomicBoolean();
 
   private static final MetricsRecorder metrics = MetricsRecorder.getRecorder("e2eLatency#parseJson");
@@ -90,11 +98,27 @@ public abstract class BaseWebSocketApi implements IWebSocketApi, AutoCloseable {
       throw new IllegalStateException("WebSocket API is closed");
     }
     synchronized (components) {
-      parser.register(component);
-      components.attach(component);
+      if (components.isFull() && !components.contains(component)) {
+        detachUnused();
+      }
+      attachComponent(component);
     }
     activate();
     log.info("Attaching subscription {} to ws connection #{}", component, connectionId);
+  }
+
+  /**
+   * Leaves it to the heartbeat to attach a detached channel, once there is room for it. Does not lock components: the
+   * caller may be a callback that holds the lock on the consumers of a channel, which is taken after that one.
+   *
+   * @throws IllegalStateException if this API is already closed
+   */
+  final void attachLater(BaseWebSocketChannel<?, ?, ?> channel) {
+    if (closed.get()) {
+      throw new IllegalStateException("WebSocket API is closed");
+    }
+    pendingChannels.add(channel);
+    activate();
   }
 
   protected final IWebSocketMessageParser getParser() {
@@ -107,6 +131,14 @@ public abstract class BaseWebSocketApi implements IWebSocketApi, AutoCloseable {
 
   protected final IWebSocketLiveKeeper getLiveKeeper() {
     return liveKeeper;
+  }
+
+  /**
+   * Whether channels without consumers stop counting as components until one is added again. The heartbeat then
+   * attaches them, as soon as there is room. Requires a parser that can unregister them.
+   */
+  protected boolean detachesUnusedChannels() {
+    return false;
   }
 
   protected abstract WebSocketCall createCall(ICredential credential);
@@ -210,9 +242,11 @@ public abstract class BaseWebSocketApi implements IWebSocketApi, AutoCloseable {
 
         synchronized (components) {
           components.refresh();
+          detachUnused();
+          attachPending();
           if (session == null) {
             if (!components.hasComponent()) {
-              deactivate();
+              deactivateUnlessPending();
               return;
             }
             if (components.hasActiveComponent()) {
@@ -258,6 +292,54 @@ public abstract class BaseWebSocketApi implements IWebSocketApi, AutoCloseable {
     }
   }
 
+  @GuardedBy("components")
+  private void attachComponent(IWebSocketComponent component) {
+    if (!components.contains(component)) {
+      components.attach(component);
+      try {
+        parser.register(component);
+      } catch (RuntimeException | Error e) {
+        components.remove(component); // a retry has to register it
+        throw e;
+      }
+    }
+    if (component instanceof BaseWebSocketChannel<?, ?, ?> channel) {
+      channel.attached();
+    }
+  }
+
+  @GuardedBy("components")
+  private void attachPending() {
+    int blocked = 0;
+    // Over a copy: attaching locks consumers, under which callbacks may add to the set.
+    for (BaseWebSocketChannel<?, ?, ?> channel : pendingChannels.toArray(new BaseWebSocketChannel<?, ?, ?>[0])) {
+      if (components.isFull() && !components.contains(channel)) {
+        blocked++;
+        continue;
+      }
+      try {
+        attachComponent(channel);
+      } catch (RuntimeException e) {
+        log.error("Failed to attach {} to ws connection #{}.", channel, connectionId, e);
+        continue;
+      }
+      pendingChannels.remove(channel);
+      log.info("Attached subscription {} to ws connection #{} again", channel, connectionId);
+    }
+    if (blocked > 0 && !pendingBlocked) {
+      log.error("Too many components on ws connection #{}, {} channels wait to be attached", connectionId, blocked);
+    }
+    pendingBlocked = blocked > 0;
+  }
+
+  // Only takes idle components, so a callback that opens a channel does not disturb the dispatch to active ones.
+  @GuardedBy("components")
+  private void detachUnused() {
+    if (detachesUnusedChannels()) {
+      components.detachUnused(this, parser);
+    }
+  }
+
   private void activate() {
     synchronized (scheduleLock) {
       if (closed.get()) {
@@ -279,6 +361,15 @@ public abstract class BaseWebSocketApi implements IWebSocketApi, AutoCloseable {
       schedule = null;
     }
     log.debug("WS connection #{} is now deactivated", connectionId);
+  }
+
+  private void deactivateUnlessPending() {
+    synchronized (scheduleLock) {
+      // A channel added after this check finds the API deactivated and activates it.
+      if (pendingChannels.isEmpty()) {
+        deactivate();
+      }
+    }
   }
 
   @Override
