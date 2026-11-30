@@ -153,10 +153,12 @@ final class WebSocketComponentManager {
     for (IWebSocketComponent component : List.copyOf(components)) {
       try {
         component.afterDisconnect();
-      } catch (RuntimeException e) {
+        if (component.getState() == TERMINATED) {
+          components.removeIf(next -> next == component);
+        }
+      } catch (RuntimeException | Error e) {
         log.error("Component {} failed to handle the disconnect.", component, e);
       }
     }
-    components.removeIf(component -> component.getState() == TERMINATED);
   }
 }

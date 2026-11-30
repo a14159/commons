@@ -47,7 +47,6 @@ public abstract class BaseWebSocketApi implements IWebSocketApi, AutoCloseable {
   private final boolean hasAuthenticator;
   private final boolean hasLiveKeeper;
 
-  private final Handler handler = new Handler();
   private final ScheduledExecutorService scheduler = newSingleThreadScheduledExecutor();
 
   private final AtomicReference<WebSocketSession> sessionHolder = new AtomicReference<>();
@@ -200,7 +199,7 @@ public abstract class BaseWebSocketApi implements IWebSocketApi, AutoCloseable {
       }
       WebSocketCall call = createCall(actor.getCredential());
       try (RequestContext context = actor.getRequestContext(requestName)) {
-        WebSocketSession session = call.submit(context.getClient(), handler);
+        WebSocketSession session = call.submit(context.getClient(), new Handler());
         // Publish before checking closed so close() cannot miss the new session.
         sessionHolder.set(session);
         if (!closed.get()) {
@@ -216,21 +215,30 @@ public abstract class BaseWebSocketApi implements IWebSocketApi, AutoCloseable {
     }
   }
 
+  /** Called once per connection. Resets the live keeper, the authenticator and all components, even if any of them fails. */
   private void afterDisconnect() {
     synchronized (sessionHolder) {
       sessionHolder.set(null);
-      synchronized (components) {
-        components.afterDisconnect();
-      }
       if (hasLiveKeeper) {
-        synchronized (liveKeeper) {
-          liveKeeper.afterDisconnect();
+        try {
+          synchronized (liveKeeper) {
+            liveKeeper.afterDisconnect();
+          }
+        } catch (RuntimeException | Error e) {
+          log.error("Live keeper failed to handle the disconnect of ws #{}.", connectionId, e);
         }
       }
       if (hasAuthenticator) {
-        synchronized (authenticator) {
-          authenticator.afterDisconnect();
+        try {
+          synchronized (authenticator) {
+            authenticator.afterDisconnect();
+          }
+        } catch (RuntimeException | Error e) {
+          log.error("Authenticator failed to handle the disconnect of ws #{}.", connectionId, e);
         }
+      }
+      synchronized (components) {
+        components.afterDisconnect();
       }
     }
   }
@@ -385,8 +393,12 @@ public abstract class BaseWebSocketApi implements IWebSocketApi, AutoCloseable {
     }
   }
 
+  /** Serves one connection. */
   @ThreadSafe
   private final class Handler extends WebSocketListener {
+
+    @GuardedBy("sessionHolder")
+    private boolean disconnected;
 
     @Override
     public void onClosing(WebSocket ws, int code, String reason) {
@@ -398,7 +410,7 @@ public abstract class BaseWebSocketApi implements IWebSocketApi, AutoCloseable {
     public void onClosed(WebSocket ws, int code, String reason) {
       log.info("Session #{} is closed: {} {}.", connectionId, code, reason);
       try {
-        afterDisconnect();
+        disconnect();
       } catch (Throwable t) {
         log.error("Failed to handle closed session.", t);
       }
@@ -464,10 +476,21 @@ public abstract class BaseWebSocketApi implements IWebSocketApi, AutoCloseable {
       try {
         log.info("Closing connection #{}.", connectionId);
         ws.cancel();
-        afterDisconnect();
+        disconnect();
         log.debug("Component states reset.");
       } catch (Throwable t) {
         log.error("Failed to handle failure.", t);
+      }
+    }
+
+    // Only once, as several callbacks may report the end of a connection and the API can connect again after the first.
+    private void disconnect() {
+      synchronized (sessionHolder) {
+        if (disconnected) {
+          return;
+        }
+        disconnected = true;
+        afterDisconnect();
       }
     }
   }
