@@ -390,7 +390,8 @@ public abstract class BaseWebSocketApi implements IWebSocketApi, AutoCloseable {
 
     @Override
     public void onClosing(WebSocket ws, int code, String reason) {
-      ws.close(code, reason);
+      // Not the received code: 1005 stands for a close frame without one, and sending it is rejected.
+      ws.close(1000, null);
     }
 
     @Override
