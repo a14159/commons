@@ -1,5 +1,6 @@
 package io.contek.invoker.commons.actor.http;
 
+import okhttp3.Dispatcher;
 import okhttp3.OkHttpClient;
 
 import javax.annotation.concurrent.Immutable;
@@ -17,12 +18,21 @@ public final class HttpClientFactory implements IHttpClientFactory {
 
   private static final InetAddress LOCAL_HOST = getLoopbackAddress();
 
+  // Every WebSocket of every client holds a request for its lifetime. Further ones wait, without an error.
+  private static final int MAX_REQUESTS = 128; // OkHttp: 64
+
   private final OkHttpClient baseClient;
   private final OkHttpClient tcpBaseClient;
 
   private HttpClientFactory() {
-    // A dead peer never answers a close frame; the default 60s wait would delay the reconnect.
-    baseClient = new OkHttpClient.Builder().webSocketCloseTimeout(Duration.ofSeconds(2)).build();
+    Dispatcher dispatcher = new Dispatcher();
+    dispatcher.setMaxRequests(MAX_REQUESTS);
+    baseClient =
+        new OkHttpClient.Builder()
+            .dispatcher(dispatcher)
+            // A dead peer never answers a close frame; the default 60s wait would delay the reconnect.
+            .webSocketCloseTimeout(Duration.ofSeconds(2))
+            .build();
     // Deriving this template preserves the base client's dispatcher and connection pool.
     tcpBaseClient =
         baseClient
