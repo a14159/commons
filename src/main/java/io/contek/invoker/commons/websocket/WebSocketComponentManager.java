@@ -106,19 +106,19 @@ final class WebSocketComponentManager {
     }
   }
 
-  // Keeps the first kept components and those from index from on, in order, and drops the ones in between. Allocates
-  // nothing: shrinks from the end, which moves no element.
-  private static void compact(List<IWebSocketComponent> components, int kept, int from) {
+  // Keeps the first kept elements and those from index from on, in order, and drops the ones in between. Allocates
+  // nothing: shrinks from the end, which moves no element. Also used by BaseWebSocketChannel for its consumers.
+  static <T> void compact(List<T> elements, int kept, int from) {
     if (kept == from) {
       return;
     }
-    int size = components.size();
+    int size = elements.size();
     for (int i = from; i < size; i++) {
-      components.set(kept++, components.get(i));
+      elements.set(kept++, elements.get(i));
     }
     // noinspection ListRemoveInLoop: subList(...).clear() would allocate
     for (int i = size - 1; i >= kept; i--) {
-      components.remove(i);
+      elements.remove(i);
     }
   }
 
