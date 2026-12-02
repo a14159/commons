@@ -3,6 +3,11 @@ package io.contek.invoker.commons.websocket;
 import javax.annotation.concurrent.Immutable;
 import javax.annotation.concurrent.ThreadSafe;
 
+/**
+ * {@link BaseWebSocketApi} calls the methods of its live keeper one at a time, under the lock that also covers {@code
+ * createCall}, so that each call happens-before the next. A live keeper that several APIs share has to synchronize
+ * itself.
+ */
 @ThreadSafe
 public interface IWebSocketLiveKeeper extends IWebSocketListener {
 

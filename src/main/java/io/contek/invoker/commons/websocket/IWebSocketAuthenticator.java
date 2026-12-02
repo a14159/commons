@@ -3,6 +3,11 @@ package io.contek.invoker.commons.websocket;
 import javax.annotation.concurrent.Immutable;
 import javax.annotation.concurrent.ThreadSafe;
 
+/**
+ * {@link BaseWebSocketApi} calls the methods of its authenticator one at a time, under the lock that also covers {@code
+ * createCall}, so that each call happens-before the next. An authenticator that several APIs share has to synchronize
+ * itself.
+ */
 @ThreadSafe
 public interface IWebSocketAuthenticator extends IWebSocketListener {
 

@@ -171,17 +171,12 @@ public abstract class BaseWebSocketApi implements IWebSocketApi, AutoCloseable {
           return;
         }
 
+        // The session lock serializes the calls to the live keeper and the authenticator, as their interfaces promise.
         if (hasLiveKeeper) {
-          synchronized (liveKeeper) {
-            liveKeeper.onMessage(message, session);
-          }
+          liveKeeper.onMessage(message, session);
         }
-        if (hasAuthenticator) {
-          synchronized (authenticator) {
-            if (!authenticator.isCompleted()) {
-              authenticator.onMessage(message, session);
-            }
-          }
+        if (hasAuthenticator && !authenticator.isCompleted()) {
+          authenticator.onMessage(message, session);
         }
         synchronized (components) {
           components.onMessage(message, session);
@@ -227,18 +222,14 @@ public abstract class BaseWebSocketApi implements IWebSocketApi, AutoCloseable {
       sessionHolder.set(null);
       if (hasLiveKeeper) {
         try {
-          synchronized (liveKeeper) {
-            liveKeeper.afterDisconnect();
-          }
+          liveKeeper.afterDisconnect();
         } catch (RuntimeException | Error e) {
           log.error("Live keeper failed to handle the disconnect of ws #{}.", connectionId, e);
         }
       }
       if (hasAuthenticator) {
         try {
-          synchronized (authenticator) {
-            authenticator.afterDisconnect();
-          }
+          authenticator.afterDisconnect();
         } catch (RuntimeException | Error e) {
           log.error("Authenticator failed to handle the disconnect of ws #{}.", connectionId, e);
         }
@@ -249,6 +240,8 @@ public abstract class BaseWebSocketApi implements IWebSocketApi, AutoCloseable {
     }
   }
 
+  // Locks the components only to use them: connect(), the live keeper and the authenticator may make REST requests (for
+  // a listen key, say), which attach() should not wait for. The session lock still serializes them.
   private void heartbeat() {
     try {
       synchronized (sessionHolder) {
@@ -258,47 +251,43 @@ public abstract class BaseWebSocketApi implements IWebSocketApi, AutoCloseable {
           components.refresh();
           detachUnused();
           attachPending();
-          if (session == null) {
-            if (!components.hasComponent()) {
-              deactivateUnlessPending();
-              return;
-            }
-            if (components.hasActiveComponent()) {
-              connect();
+          if (!components.hasActiveComponent()) {
+            if (session != null) {
+              log.info("No active components. Closing session #{}.", connectionId);
+              session.close();
+            } else if (!components.hasComponent()) {
+              deactivateUnlessPending(); // under components, as attach() activates only after adding its component
             }
             return;
           }
+        }
 
-          if (!components.hasActiveComponent()) {
-            log.info("No active components. Closing session #{}.", connectionId);
+        if (session == null) {
+          connect();
+          return;
+        }
+
+        if (hasLiveKeeper) {
+          try {
+            liveKeeper.onHeartbeat(session);
+          } catch (WebSocketSessionInactiveException e) {
+            log.warn("WebSocket session #{} is inactive {}", connectionId, e.getMessage());
             session.close();
             return;
           }
+        }
 
-          if (hasLiveKeeper) {
-            synchronized (liveKeeper) {
-              try {
-                liveKeeper.onHeartbeat(session);
-              } catch (WebSocketSessionInactiveException e) {
-                log.warn("WebSocket session #{} is inactive {}", connectionId, e.getMessage());
-                session.close();
-                return;
-              }
-            }
+        if (hasAuthenticator) {
+          if (authenticator.isPending()) {
+            return;
           }
-
-          if (hasAuthenticator) {
-            synchronized (authenticator) {
-              if (authenticator.isPending()) {
-                return;
-              }
-              if (!authenticator.isCompleted()) {
-                authenticator.handshake(session);
-                return;
-              }
-            }
+          if (!authenticator.isCompleted()) {
+            authenticator.handshake(session);
+            return;
           }
+        }
 
+        synchronized (components) {
           components.heartbeat(session);
         }
       }
@@ -325,6 +314,10 @@ public abstract class BaseWebSocketApi implements IWebSocketApi, AutoCloseable {
 
   @GuardedBy("components")
   private void attachPending() {
+    if (pendingChannels.isEmpty()) { // as on most heartbeats: no copy to make
+      pendingBlocked = false;
+      return;
+    }
     int blocked = 0;
     // Over a copy: attaching locks consumers, under which callbacks may add to the set.
     for (BaseWebSocketChannel<?, ?, ?> channel : pendingChannels.toArray(new BaseWebSocketChannel<?, ?, ?>[0])) {
