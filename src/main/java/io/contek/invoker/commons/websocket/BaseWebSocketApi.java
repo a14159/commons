@@ -276,6 +276,7 @@ public abstract class BaseWebSocketApi implements IWebSocketApi, AutoCloseable {
               } catch (WebSocketSessionInactiveException e) {
                 log.warn("WebSocket session #{} is inactive {}", connectionId, e.getMessage());
                 session.close();
+                return;
               }
             }
           }
