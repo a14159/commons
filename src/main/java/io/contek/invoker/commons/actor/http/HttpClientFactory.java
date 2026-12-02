@@ -53,22 +53,15 @@ public final class HttpClientFactory implements IHttpClientFactory {
   }
 
   IHttpClient create(IHttpContext context, boolean useLogging, boolean noNagleKeepAlive) {
-    OkHttpClient.Builder builder;
+    OkHttpClient.Builder builder = (noNagleKeepAlive ? tcpBaseClient : baseClient).newBuilder();
 
     if (useLogging) {
-      builder =
-          baseClient
-              .newBuilder()
-              .addInterceptor(
-                  HttpLoggingInterceptor.newBuilder()
-                      .setLogHeader(context.getLogHeaders())
-                      .setLogPayload(context.getLogPayload())
-                      .setLogTimestamps(context.getLogTimestamps())
-                      .build());
-    } else if (noNagleKeepAlive) {
-      builder = tcpBaseClient.newBuilder();
-    } else {
-      builder = baseClient.newBuilder();
+      builder.addInterceptor(
+          HttpLoggingInterceptor.newBuilder()
+              .setLogHeader(context.getLogHeaders())
+              .setLogPayload(context.getLogPayload())
+              .setLogTimestamps(context.getLogTimestamps())
+              .build());
     }
 
     Duration connectionTimeout = context.getConnectionTimeout();
