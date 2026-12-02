@@ -371,7 +371,8 @@ public abstract class BaseWebSocketApi implements IWebSocketApi, AutoCloseable {
   private void deactivate() {
     synchronized (scheduleLock) {
       if (schedule != null && !schedule.isDone()) {
-        schedule.cancel(true);
+        // Without interrupting: the heartbeat may be cancelling itself. close() interrupts it with shutdownNow().
+        schedule.cancel(false);
       }
       schedule = null;
     }
