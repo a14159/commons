@@ -145,7 +145,7 @@ public abstract class BaseWebSocketApi implements IWebSocketApi, AutoCloseable {
   protected abstract void checkErrorMessage(AnyWebSocketMessage message)
       throws WebSocketRuntimeException;
 
-  private void forwardMessage(String text) {
+  private void forwardMessage(Handler handler, String text) {
     AnyWebSocketMessage message;
     if (METRICS) {
       long startTime = System.nanoTime();
@@ -154,19 +154,22 @@ public abstract class BaseWebSocketApi implements IWebSocketApi, AutoCloseable {
     } else {
       message = parser.parse(text);
     }
-    forwardMessage(message, text);
+    forwardMessage(handler, message, text);
   }
 
-  private void forwardMessage(ByteString bytes) {
+  private void forwardMessage(Handler handler, ByteString bytes) {
     AnyWebSocketMessage message = parser.parse(bytes);
-    forwardMessage(message, "binary");
+    forwardMessage(handler, message, "binary");
   }
 
-  private void forwardMessage(AnyWebSocketMessage message, String stringValue) {
+  private void forwardMessage(Handler handler, AnyWebSocketMessage message, String stringValue) {
     try {
       checkErrorMessage(message);
       synchronized (sessionHolder) {
         WebSocketSession session = sessionHolder.get();
+        if (closed.get() || session == null || session != handler.session) {
+          return;
+        }
 
         if (hasLiveKeeper) {
           synchronized (liveKeeper) {
@@ -199,7 +202,9 @@ public abstract class BaseWebSocketApi implements IWebSocketApi, AutoCloseable {
       }
       WebSocketCall call = createCall(actor.getCredential());
       try (RequestContext context = actor.getRequestContext(requestName)) {
-        WebSocketSession session = call.submit(context.getClient(), new Handler());
+        Handler handler = new Handler();
+        WebSocketSession session = call.submit(context.getClient(), handler);
+        handler.session = session;
         // Publish before checking closed so close() cannot miss the new session.
         sessionHolder.set(session);
         if (!closed.get()) {
@@ -399,6 +404,8 @@ public abstract class BaseWebSocketApi implements IWebSocketApi, AutoCloseable {
   private final class Handler extends WebSocketListener {
 
     @GuardedBy("sessionHolder")
+    private WebSocketSession session;
+    @GuardedBy("sessionHolder")
     private boolean disconnected;
 
     @Override
@@ -444,8 +451,11 @@ public abstract class BaseWebSocketApi implements IWebSocketApi, AutoCloseable {
 
     @Override
     public void onMessage(WebSocket ws, String text) {
+      if (closed.get()) {
+        return;
+      }
       try {
-        forwardMessage(text);
+        forwardMessage(this, text);
       } catch (RuntimeException | Error e) {
         try {
           cleanupAfterFailure(ws);
@@ -457,8 +467,11 @@ public abstract class BaseWebSocketApi implements IWebSocketApi, AutoCloseable {
 
     @Override
     public void onMessage(WebSocket ws, ByteString bytes) {
+      if (closed.get()) {
+        return;
+      }
       try {
-        forwardMessage(bytes);
+        forwardMessage(this, bytes);
       } catch (RuntimeException | Error e) {
         try {
           cleanupAfterFailure(ws);
