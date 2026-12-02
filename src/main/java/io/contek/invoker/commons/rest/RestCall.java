@@ -1,6 +1,7 @@
 package io.contek.invoker.commons.rest;
 
 import io.contek.invoker.commons.actor.http.HttpConnectionException;
+import io.contek.invoker.commons.actor.http.HttpInterruptedException;
 import io.contek.invoker.commons.actor.http.IHttpClient;
 import okhttp3.Headers;
 import okhttp3.Request;
@@ -10,6 +11,7 @@ import javax.annotation.Nullable;
 import javax.annotation.concurrent.Immutable;
 import javax.annotation.concurrent.NotThreadSafe;
 import java.io.IOException;
+import java.io.InterruptedIOException;
 import java.util.Map;
 
 @Immutable
@@ -45,6 +47,8 @@ public final class RestCall {
         } else {
           throw new RestErrorException(result);
         }
+      } catch (InterruptedIOException e) {
+        throw new HttpInterruptedException(e);
       } catch (IOException e) {
         throw new HttpConnectionException(e);
       }

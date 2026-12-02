@@ -10,10 +10,19 @@ public class TcpSocketFactory extends SocketFactory {
 
   private final SocketFactory delegate = SocketFactory.getDefault();
 
-  private static Socket configure(Socket s) throws SocketException {
-    s.setTcpNoDelay(true);      // Disable Nagle
-    s.setKeepAlive(true);       // Enable TCP keepalive
-    return s;
+  static Socket configure(Socket s) throws SocketException {
+    try {
+      s.setTcpNoDelay(true);      // Disable Nagle
+      s.setKeepAlive(true);       // Enable TCP keepalive
+      return s;
+    } catch (SocketException | RuntimeException e) {
+      try {
+        s.close();
+      } catch (IOException | RuntimeException closeException) {
+        e.addSuppressed(closeException);
+      }
+      throw e;
+    }
   }
 
   @Override

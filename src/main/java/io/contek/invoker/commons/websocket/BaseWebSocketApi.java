@@ -215,6 +215,7 @@ public abstract class BaseWebSocketApi implements IWebSocketApi, AutoCloseable {
           session.close();
         }
       } catch (InterruptedException e) {
+        Thread.currentThread().interrupt();
         throw new HttpInterruptedException(e);
       }
     }

@@ -35,6 +35,7 @@ public abstract class BaseRestRequest<R> {
       checkResult(result, response);
       return result;
     } catch (InterruptedException e) {
+      Thread.currentThread().interrupt();
       throw new HttpInterruptedException(e);
     }
   }
