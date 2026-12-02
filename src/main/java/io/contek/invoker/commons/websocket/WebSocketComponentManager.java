@@ -1,43 +1,24 @@
 package io.contek.invoker.commons.websocket;
 
-import is.fm.util.TinyBitSet;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
 
 import javax.annotation.concurrent.NotThreadSafe;
 import java.util.ArrayList;
 import java.util.List;
-import java.util.function.Predicate;
 
-import static io.contek.invoker.commons.websocket.ConsumerState.TERMINATED;
+import static io.contek.invoker.commons.websocket.ConsumerState.*;
 
 @NotThreadSafe
 final class WebSocketComponentManager {
 
   private static final Logger log = LogManager.getLogger(WebSocketComponentManager.class);
 
-  private static final int MAX_COMPONENTS = 63; // refresh() uses a bit set
+  // The limit from when refresh() used a bit set. Detaching unused channels and attaching pending ones make room under it.
+  private static final int MAX_COMPONENTS = 63;
 
   private final List<IWebSocketComponent> active = new ArrayList<>(16);
   private final List<IWebSocketComponent> idle = new ArrayList<>(16);
-
-
-  private static final class ComponentFilterPredicate implements Predicate<IWebSocketComponent> {
-    private int idx = 0;
-    private long bitSet;
-
-    public void init(long bitSet) {
-      idx = 0;
-      this.bitSet = bitSet;
-    }
-
-    @Override
-    public boolean test(IWebSocketComponent iWebSocketComponent) {
-      return TinyBitSet.isSet(bitSet, idx++);
-    }
-  }
-
-  private final ComponentFilterPredicate removePredicate = new ComponentFilterPredicate();
 
   boolean contains(IWebSocketComponent component) {
     return contains(active, component) || contains(idle, component);
@@ -73,38 +54,71 @@ final class WebSocketComponentManager {
     }
   }
 
+  // Moves each component to the list of its state and drops the terminated ones, in place, asking each component for
+  // its state once: the ones it activates are not checked again. If a component fails, keeps those not reached yet, so
+  // that none ends up in both lists.
   void refresh() {
-    long toRemoveIdle = 0;
-    boolean somethingChanged = false;
-    for (int i = 0, idleSize = idle.size(); i < idleSize; i++) {
-      IWebSocketComponent next = idle.get(i);
-      switch (next.getState()) {
-        case ACTIVE:
-          active.add(next);
-        case TERMINATED:
-          toRemoveIdle = TinyBitSet.set(toRemoveIdle, i);
-          somethingChanged = true;
+    int activeSize = active.size();
+
+    // The leading run of components that stay needs no write. Nothing has changed yet if one of them fails.
+    int idleSize = idle.size();
+    int i = 0;
+    ConsumerState state = null;
+    while (i < idleSize && (state = idle.get(i).getState()) == IDLE) {
+      i++;
+    }
+    int kept = i;
+    try {
+      while (i < idleSize) {
+        IWebSocketComponent next = idle.get(i);
+        switch (state) {
+          case ACTIVE -> active.add(next);
+          case TERMINATED -> {}
+          default -> idle.set(kept++, next);
+        }
+        if (++i < idleSize) {
+          state = idle.get(i).getState();
+        }
       }
+    } finally {
+      compact(idle, kept, i);
     }
-    if (somethingChanged) {
-      removePredicate.init(toRemoveIdle);
-      idle.removeIf(removePredicate);
+
+    i = 0;
+    while (i < activeSize && (state = active.get(i).getState()) == ACTIVE) {
+      i++;
     }
-    long toRemoveActive = 0;
-    somethingChanged = false;
-    for (int i = 0, activeSize = active.size(); i < activeSize; i++) {
-      IWebSocketComponent next = active.get(i);
-      switch (next.getState()) {
-        case IDLE:
-          idle.add(next);
-        case TERMINATED:
-          toRemoveActive = TinyBitSet.set(toRemoveActive, i);
-          somethingChanged = true;
+    kept = i;
+    try {
+      while (i < activeSize) {
+        IWebSocketComponent next = active.get(i);
+        switch (state) {
+          case IDLE -> idle.add(next);
+          case TERMINATED -> {}
+          default -> active.set(kept++, next);
+        }
+        if (++i < activeSize) {
+          state = active.get(i).getState();
+        }
       }
+    } finally {
+      compact(active, kept, i); // also moves up the ones just activated
     }
-    if (somethingChanged) {
-      removePredicate.init(toRemoveActive);
-      active.removeIf(removePredicate);
+  }
+
+  // Keeps the first kept components and those from index from on, in order, and drops the ones in between. Allocates
+  // nothing: shrinks from the end, which moves no element.
+  private static void compact(List<IWebSocketComponent> components, int kept, int from) {
+    if (kept == from) {
+      return;
+    }
+    int size = components.size();
+    for (int i = from; i < size; i++) {
+      components.set(kept++, components.get(i));
+    }
+    // noinspection ListRemoveInLoop: subList(...).clear() would allocate
+    for (int i = size - 1; i >= kept; i--) {
+      components.remove(i);
     }
   }
 
