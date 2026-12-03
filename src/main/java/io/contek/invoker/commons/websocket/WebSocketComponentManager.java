@@ -14,9 +14,6 @@ final class WebSocketComponentManager {
 
   private static final Logger log = LogManager.getLogger(WebSocketComponentManager.class);
 
-  // The limit from when refresh() used a bit set. Detaching unused channels and attaching pending ones make room under it.
-  private static final int MAX_COMPONENTS = 63;
-
   private final List<IWebSocketComponent> active = new ArrayList<>(16);
   private final List<IWebSocketComponent> idle = new ArrayList<>(16);
 
@@ -34,13 +31,7 @@ final class WebSocketComponentManager {
     return false;
   }
 
-  boolean isFull() {
-    return active.size() + idle.size() >= MAX_COMPONENTS;
-  }
-
   void attach(IWebSocketComponent component) {
-    if (isFull())
-      throw new IllegalStateException("Too many components added to a ComponentManager");
     switch (component.getState()) {
       case ACTIVE -> active.add(component);
       case IDLE -> idle.add(component);

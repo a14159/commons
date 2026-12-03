@@ -57,8 +57,6 @@ public abstract class BaseWebSocketApi implements IWebSocketApi, AutoCloseable {
   // Detached channels that got a consumer, for the heartbeat to attach. By identity, as distinct ones may be equal.
   private final Set<BaseWebSocketChannel<?, ?, ?>> pendingChannels =
       Collections.synchronizedSet(Collections.newSetFromMap(new IdentityHashMap<>()));
-  @GuardedBy("components")
-  private boolean pendingBlocked;
   private final AtomicBoolean closed = new AtomicBoolean();
 
   private static final MetricsRecorder metrics = MetricsRecorder.getRecorder("e2eLatency#parseJson");
@@ -97,9 +95,6 @@ public abstract class BaseWebSocketApi implements IWebSocketApi, AutoCloseable {
       throw new IllegalStateException("WebSocket API is closed");
     }
     synchronized (components) {
-      if (components.isFull() && !components.contains(component)) {
-        detachUnused();
-      }
       attachComponent(component);
     }
     activate();
@@ -107,8 +102,8 @@ public abstract class BaseWebSocketApi implements IWebSocketApi, AutoCloseable {
   }
 
   /**
-   * Leaves it to the heartbeat to attach a detached channel, once there is room for it. Does not lock components: the
-   * caller may be a callback that holds the lock on the consumers of a channel, which is taken after that one.
+   * Leaves it to the heartbeat to attach a detached channel. Does not lock components: the caller may be a callback
+   * that holds the lock on the consumers of a channel, which is taken after that one.
    *
    * @throws IllegalStateException if this API is already closed
    */
@@ -133,8 +128,8 @@ public abstract class BaseWebSocketApi implements IWebSocketApi, AutoCloseable {
   }
 
   /**
-   * Whether channels without consumers stop counting as components until one is added again. The heartbeat then
-   * attaches them, as soon as there is room. Requires a parser that can unregister them.
+   * Whether the heartbeat detaches the channels without consumers, unregistering them from the parser. It attaches one
+   * again once a consumer is added to it. Requires a parser that can unregister them.
    */
   protected boolean detachesUnusedChannels() {
     return false;
@@ -315,16 +310,10 @@ public abstract class BaseWebSocketApi implements IWebSocketApi, AutoCloseable {
   @GuardedBy("components")
   private void attachPending() {
     if (pendingChannels.isEmpty()) { // as on most heartbeats: no copy to make
-      pendingBlocked = false;
       return;
     }
-    int blocked = 0;
     // Over a copy: attaching locks consumers, under which callbacks may add to the set.
     for (BaseWebSocketChannel<?, ?, ?> channel : pendingChannels.toArray(new BaseWebSocketChannel<?, ?, ?>[0])) {
-      if (components.isFull() && !components.contains(channel)) {
-        blocked++;
-        continue;
-      }
       try {
         attachComponent(channel);
       } catch (RuntimeException e) {
@@ -334,13 +323,10 @@ public abstract class BaseWebSocketApi implements IWebSocketApi, AutoCloseable {
       pendingChannels.remove(channel);
       log.info("Attached subscription {} to ws connection #{} again", channel, connectionId);
     }
-    if (blocked > 0 && !pendingBlocked) {
-      log.error("Too many components on ws connection #{}, {} channels wait to be attached", connectionId, blocked);
-    }
-    pendingBlocked = blocked > 0;
   }
 
-  // Only takes idle components, so a callback that opens a channel does not disturb the dispatch to active ones.
+  // Only takes idle components: a channel without consumers that is unsubscribed is idle, and refresh() has just moved
+  // it there.
   @GuardedBy("components")
   private void detachUnused() {
     if (detachesUnusedChannels()) {
