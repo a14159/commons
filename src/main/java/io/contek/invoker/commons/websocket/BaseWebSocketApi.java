@@ -193,11 +193,7 @@ public abstract class BaseWebSocketApi implements IWebSocketApi, AutoCloseable {
       handler.session = session;
       // Publish before checking closed so close() cannot miss the new session.
       sessionHolder.set(session);
-      if (!closed.get()) {
-        activate();
-        return;
-      }
-      if (sessionHolder.compareAndSet(session, null)) {
+      if (closed.get() && sessionHolder.compareAndSet(session, null)) {
         session.close();
       }
     }
@@ -400,21 +396,21 @@ public abstract class BaseWebSocketApi implements IWebSocketApi, AutoCloseable {
     @Override
     public void onFailure(WebSocket ws, Throwable t, Response response) {
         switch (t) {
-            case SocketTimeoutException e ->
+            case SocketTimeoutException _ ->
                     log.warn("Shutting down inactive session #{}: SocketTimeoutException {}", connectionId, t.getMessage());
-            case EOFException e ->
+            case EOFException _ ->
                     log.warn("Server closed connection  #{} EOFException: {} ", connectionId, t.getMessage());
-            case IOException e ->
+            case IOException _ ->
                     log.warn("Connection #{} interrupted {} IOException", connectionId, t.getMessage());
-            case WebSocketServerRestartException e ->
-                    log.warn("Server requires restart {} for #{} WebSocketServerRestartException", connectionId, t.getMessage());
-            case WebSocketSessionExpiredException e ->
+            case WebSocketServerRestartException _ ->
+                    log.warn("Server requires restart for #{}: WebSocketServerRestartException {}", connectionId, t.getMessage());
+            case WebSocketSessionExpiredException _ ->
                     log.warn("Session #{} expired WebSocketSessionExpiredException {}", connectionId, t.getMessage());
-            case WebSocketSessionInactiveException e ->
+            case WebSocketSessionInactiveException _ ->
                     log.warn("Session #{} is inactive WebSocketSessionInactiveException {}", connectionId, t.getMessage());
-            case WebSocketIllegalSequenceException e ->
+            case WebSocketIllegalSequenceException _ ->
                     log.warn("Received out of order message for #{} WebSocketIllegalSequenceException: {}", connectionId, t.getMessage());
-            case WebSocketIllegalStateException e ->
+            case WebSocketIllegalStateException _ ->
                     log.warn("Channel #{} has invalid state {} WebSocketIllegalStateException", connectionId, t.getMessage());
             default -> log.error("Encountered unknown error for ws #{}: {}", connectionId, response, t);
         }
@@ -430,11 +426,8 @@ public abstract class BaseWebSocketApi implements IWebSocketApi, AutoCloseable {
       try {
         forwardMessage(this, text);
       } catch (RuntimeException | Error e) {
-        try {
-          cleanupAfterFailure(ws);
-        } finally {
-          throw e;
-        }
+        cleanupAfterFailure(ws);
+        throw e;
       }
     }
 
@@ -446,11 +439,8 @@ public abstract class BaseWebSocketApi implements IWebSocketApi, AutoCloseable {
       try {
         forwardMessage(this, bytes);
       } catch (RuntimeException | Error e) {
-        try {
-          cleanupAfterFailure(ws);
-        } finally {
-          throw e;
-        }
+        cleanupAfterFailure(ws);
+        throw e;
       }
     }
 
