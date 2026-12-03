@@ -7,16 +7,10 @@ import java.net.URLEncoder;
 import java.nio.charset.StandardCharsets;
 import java.util.function.Function;
 
-import static java.util.Objects.requireNonNull;
-
 @Immutable
 public enum RestMediaType {
-  JSON(
-      requireNonNull(MediaType.parse("application/json; charset=utf-8")),
-      RestMediaType::toJsonString),
-  FORM(
-      requireNonNull(MediaType.parse("application/x-www-form-urlencoded")),
-      RestMediaType::toFormString);
+  JSON(MediaType.get("application/json; charset=utf-8"), RestMediaType::toJsonString),
+  FORM(MediaType.get("application/x-www-form-urlencoded"), RestMediaType::toFormString);
 
   private final MediaType value;
   private final Function<RestParams, String> composer;

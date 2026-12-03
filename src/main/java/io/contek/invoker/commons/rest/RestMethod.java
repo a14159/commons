@@ -6,40 +6,34 @@ import okhttp3.RequestBody;
 
 import javax.annotation.Nullable;
 import javax.annotation.concurrent.Immutable;
-import java.util.function.Function;
 
 @Immutable
 public enum RestMethod {
-  GET(
-      body -> {
-        if (body != null) {
-          throw new IllegalArgumentException();
-        }
-        return new Request.Builder().get();
-      }),
-  POST(
-      body -> {
-        if (body == null) {
-          throw new IllegalArgumentException();
-        }
-        return new Request.Builder().post(body);
-      }),
-  PUT(
-      body -> {
-        if (body == null) {
-          throw new IllegalArgumentException();
-        }
-        return new Request.Builder().put(body);
-      }),
-  DELETE(body -> new Request.Builder().delete(body));
-
-  private final Function<RequestBody, Request.Builder> builder;
-
-  RestMethod(Function<RequestBody, Request.Builder> builder) {
-    this.builder = builder;
-  }
+  GET,
+  POST,
+  PUT,
+  DELETE;
 
   Request createRequest(String url, Headers headers, @Nullable RequestBody body) {
-    return builder.apply(body).url(url).headers(headers).build();
+    Request.Builder builder =
+        switch (this) {
+          case GET -> {
+            if (body != null) {
+              throw new IllegalArgumentException("GET request must not have a body");
+            }
+            yield new Request.Builder().get();
+          }
+          case POST -> new Request.Builder().post(requireBody(body));
+          case PUT -> new Request.Builder().put(requireBody(body));
+          case DELETE -> new Request.Builder().delete(body);
+        };
+    return builder.url(url).headers(headers).build();
+  }
+
+  private RequestBody requireBody(@Nullable RequestBody body) {
+    if (body == null) {
+      throw new IllegalArgumentException(this + " request must have a body");
+    }
+    return body;
   }
 }

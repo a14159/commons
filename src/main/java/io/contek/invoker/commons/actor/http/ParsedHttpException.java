@@ -28,7 +28,7 @@ public final class ParsedHttpException extends AnyHttpException {
 
   @Nullable
   public <T> T tryGetParsedEntityAs(Class<T> type) {
-    if (type.isAssignableFrom(parsedEntity.getClass())) {
+    if (type.isInstance(parsedEntity)) {
       return type.cast(parsedEntity);
     }
     return null;

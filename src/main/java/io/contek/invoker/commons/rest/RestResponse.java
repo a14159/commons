@@ -16,6 +16,8 @@ import java.nio.charset.Charset;
 import static java.nio.charset.StandardCharsets.UTF_8;
 import static java.nio.charset.StandardCharsets.UTF_16BE;
 import static java.nio.charset.StandardCharsets.UTF_16LE;
+import static java.nio.charset.StandardCharsets.UTF_32BE;
+import static java.nio.charset.StandardCharsets.UTF_32LE;
 
 @Immutable
 public final class RestResponse {
@@ -45,9 +47,9 @@ public final class RestResponse {
     charset = switch (source.select(BYTE_ORDER_MARKS)) {
       case 0 -> UTF_8;
       case 1 -> UTF_16BE;
-      case 2 -> Charset.forName("UTF-32LE");
+      case 2 -> UTF_32LE;
       case 3 -> UTF_16LE;
-      case 4 -> Charset.forName("UTF-32BE");
+      case 4 -> UTF_32BE;
       default -> contentType == null ? UTF_8 : contentType.charset(UTF_8);
     };
     bytes = source.readByteArray();

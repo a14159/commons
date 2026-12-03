@@ -1,5 +1,6 @@
 package io.contek.invoker.commons.actor;
 
+import io.contek.invoker.commons.actor.http.IHttpClient;
 import io.contek.invoker.security.ICredential;
 
 import javax.annotation.concurrent.ThreadSafe;
@@ -10,8 +11,7 @@ public interface IActor {
 
   ICredential getCredential();
 
-  RequestContext getRequestContext(String requestName)
-      throws InterruptedException;
+  IHttpClient getHttpClient();
 
   Clock getClock();
 }

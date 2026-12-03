@@ -196,10 +196,11 @@ public abstract class BaseWebSocketChannel<
 
   @Nullable
   private Message tryCast(AnyWebSocketMessage message) {
-    if (!getMessageType().isAssignableFrom(message.getClass())) {
+    Class<Message> messageType = getMessageType();
+    if (!messageType.isInstance(message)) {
       return null;
     }
-    Message casted = getMessageType().cast(message);
+    Message casted = messageType.cast(message);
     return id.accepts(casted) ? casted : null;
   }
 

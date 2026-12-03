@@ -1,8 +1,6 @@
 package io.contek.invoker.commons.websocket;
 
 import io.contek.invoker.commons.actor.IActor;
-import io.contek.invoker.commons.actor.RequestContext;
-import io.contek.invoker.commons.actor.http.HttpInterruptedException;
 import io.contek.invoker.security.ICredential;
 import is.fm.util.MetricsRecorder;
 import okhttp3.Response;
@@ -39,7 +37,6 @@ public abstract class BaseWebSocketApi implements IWebSocketApi, AutoCloseable {
 
   private final int connectionId;
 
-  private final String requestName = getClass().getSimpleName();
   private final IActor actor;
   private final IWebSocketMessageParser parser;
   private final IWebSocketAuthenticator authenticator;
@@ -191,22 +188,17 @@ public abstract class BaseWebSocketApi implements IWebSocketApi, AutoCloseable {
         return;
       }
       WebSocketCall call = createCall(actor.getCredential());
-      try (RequestContext context = actor.getRequestContext(requestName)) {
-        Handler handler = new Handler();
-        WebSocketSession session = call.submit(context.getClient(), handler);
-        handler.session = session;
-        // Publish before checking closed so close() cannot miss the new session.
-        sessionHolder.set(session);
-        if (!closed.get()) {
-          activate();
-          return;
-        }
-        if (sessionHolder.compareAndSet(session, null)) {
-          session.close();
-        }
-      } catch (InterruptedException e) {
-        Thread.currentThread().interrupt();
-        throw new HttpInterruptedException(e);
+      Handler handler = new Handler();
+      WebSocketSession session = call.submit(actor.getHttpClient(), handler);
+      handler.session = session;
+      // Publish before checking closed so close() cannot miss the new session.
+      sessionHolder.set(session);
+      if (!closed.get()) {
+        activate();
+        return;
+      }
+      if (sessionHolder.compareAndSet(session, null)) {
+        session.close();
       }
     }
   }

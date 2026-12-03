@@ -28,6 +28,7 @@ public final class SimpleActorFactory implements IActorFactory {
     return new Builder();
   }
 
+  @Override
   public IActor create(@Nullable ApiKey apiKey, IHttpContext context) {
     ICredential credential =
         apiKey == null ? ICredential.anonymous() : credentialFactory.create(apiKey);

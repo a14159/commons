@@ -11,7 +11,7 @@ import java.net.InetAddress;
 @ThreadSafe
 public interface IHttpClient {
 
-  Response submit(Request request) throws HttpConnectionException;
+  Response submit(Request request) throws HttpConnectionException, HttpInterruptedException;
 
   WebSocket submit(Request request, WebSocketListener listener) throws HttpConnectionException;
 

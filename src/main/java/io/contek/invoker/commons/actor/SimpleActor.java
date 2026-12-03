@@ -10,11 +10,11 @@ import java.time.Clock;
 public final class SimpleActor implements IActor {
 
   private final ICredential credential;
-  private final RequestContext requestContext;
+  private final IHttpClient httpClient;
 
   public SimpleActor(ICredential credential, IHttpClient httpClient) {
     this.credential = credential;
-    this.requestContext = new RequestContext(httpClient);
+    this.httpClient = httpClient;
   }
 
   @Override
@@ -23,8 +23,8 @@ public final class SimpleActor implements IActor {
   }
 
   @Override
-  public RequestContext getRequestContext(String requestName) {
-    return requestContext;
+  public IHttpClient getHttpClient() {
+    return httpClient;
   }
 
   @Override

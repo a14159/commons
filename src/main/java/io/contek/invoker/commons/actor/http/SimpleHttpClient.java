@@ -19,7 +19,7 @@ public final class SimpleHttpClient implements IHttpClient {
   }
 
   @Override
-  public Response submit(Request request) throws HttpConnectionException {
+  public Response submit(Request request) throws HttpConnectionException, HttpInterruptedException {
     try {
       return delegate.newCall(request).execute();
     } catch (InterruptedIOException e) {
@@ -30,7 +30,8 @@ public final class SimpleHttpClient implements IHttpClient {
   }
 
   @Override
-  public WebSocket submit(Request request, WebSocketListener listener) throws AnyHttpException {
+  public WebSocket submit(Request request, WebSocketListener listener)
+      throws HttpConnectionException {
     return delegate.newWebSocket(request, listener);
   }
 
