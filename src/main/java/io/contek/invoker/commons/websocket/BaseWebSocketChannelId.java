@@ -9,7 +9,7 @@ public abstract class BaseWebSocketChannelId<M extends AnyWebSocketMessage> {
   private final String value;
 
   protected BaseWebSocketChannelId(String value) {
-    this.value = value;
+    this.value = Objects.requireNonNull(value, "value");
   }
 
   public final String getValue() {
@@ -18,12 +18,16 @@ public abstract class BaseWebSocketChannelId<M extends AnyWebSocketMessage> {
 
   public abstract boolean accepts(M message);
 
+  /**
+   * Ids are equal when they have the same class and value. A subclass must encode any state that
+   * distinguishes its ids into {@code value}.
+   */
   @Override
-  public boolean equals(Object o) {
+  public final boolean equals(Object o) {
     if (this == o) return true;
     if (o == null || getClass() != o.getClass()) return false;
     BaseWebSocketChannelId<?> that = (BaseWebSocketChannelId<?>) o;
-    return Objects.equals(value, that.value);
+    return value.equals(that.value);
   }
 
   @Override
