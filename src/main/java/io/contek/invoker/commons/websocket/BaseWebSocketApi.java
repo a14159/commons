@@ -44,7 +44,10 @@ public abstract class BaseWebSocketApi implements IWebSocketApi, AutoCloseable {
   private final boolean hasAuthenticator;
   private final boolean hasLiveKeeper;
 
-  private final ScheduledExecutorService scheduler = newSingleThreadScheduledExecutor();
+  // A virtual thread per API: a heartbeat that blocks (on a REST call of the live keeper, say) delays no other API, and
+  // none takes an OS thread. It is a daemon, so an API not closed does not keep the JVM alive. Since Java 24, blocking
+  // under synchronized does not pin it to its carrier.
+  private final ScheduledExecutorService scheduler;
 
   private final AtomicReference<WebSocketSession> sessionHolder = new AtomicReference<>();
   private final Object scheduleLock = new Object();
@@ -75,6 +78,7 @@ public abstract class BaseWebSocketApi implements IWebSocketApi, AutoCloseable {
     this.hasAuthenticator = authenticator != IWebSocketAuthenticator.noOp();
     this.hasLiveKeeper = liveKeeper != IWebSocketLiveKeeper.noOp();
     this.connectionId = ++id;
+    this.scheduler = newSingleThreadScheduledExecutor(Thread.ofVirtual().name("ws-heartbeat-" + connectionId).factory());
   }
 
   public final boolean isActive() {
@@ -218,7 +222,7 @@ public abstract class BaseWebSocketApi implements IWebSocketApi, AutoCloseable {
         }
       }
       synchronized (components) {
-        components.afterDisconnect();
+        components.afterDisconnect(parser);
       }
     }
   }
@@ -231,7 +235,7 @@ public abstract class BaseWebSocketApi implements IWebSocketApi, AutoCloseable {
         WebSocketSession session = sessionHolder.get();
 
         synchronized (components) {
-          components.refresh();
+          components.refresh(parser);
           detachUnused();
           attachPending();
           if (!components.hasActiveComponent()) {
@@ -287,6 +291,13 @@ public abstract class BaseWebSocketApi implements IWebSocketApi, AutoCloseable {
         parser.register(component);
       } catch (RuntimeException | Error e) {
         components.remove(component); // a retry has to register it
+        try {
+          parser.unregister(component); // the parser may have registered it before failing
+        } catch (RuntimeException | Error suppressed) {
+          if (suppressed != e) { // a parser may throw the same instance again, which addSuppressed() rejects
+            e.addSuppressed(suppressed);
+          }
+        }
         throw e;
       }
     }
@@ -361,6 +372,7 @@ public abstract class BaseWebSocketApi implements IWebSocketApi, AutoCloseable {
       return;
     }
     deactivate();
+    // Interrupts a running heartbeat, which on a virtual thread also aborts a blocking socket read or write.
     scheduler.shutdownNow();
     WebSocketSession session = sessionHolder.getAndSet(null);
     if (session != null) {

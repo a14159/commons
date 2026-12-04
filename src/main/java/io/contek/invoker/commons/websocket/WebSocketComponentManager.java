@@ -46,9 +46,10 @@ final class WebSocketComponentManager {
   }
 
   // Moves each component to the list of its state and drops the terminated ones, in place, asking each component for
-  // its state once: the ones it activates are not checked again. If a component fails, keeps those not reached yet, so
-  // that none ends up in both lists.
-  void refresh() {
+  // its state once: the ones it activates are not checked again. Unregisters the dropped ones from the parser. If a
+  // component or the parser fails, keeps those not reached yet, so that none ends up in both lists and a terminated one
+  // stays for the next refresh to unregister.
+  void refresh(IWebSocketMessageParser parser) {
     int activeSize = active.size();
 
     // The leading run of components that stay needs no write. Nothing has changed yet if one of them fails.
@@ -64,7 +65,7 @@ final class WebSocketComponentManager {
         IWebSocketComponent next = idle.get(i);
         switch (state) {
           case ACTIVE -> active.add(next);
-          case TERMINATED -> {}
+          case TERMINATED -> parser.unregister(next);
           default -> idle.set(kept++, next);
         }
         if (++i < idleSize) {
@@ -85,7 +86,7 @@ final class WebSocketComponentManager {
         IWebSocketComponent next = active.get(i);
         switch (state) {
           case IDLE -> idle.add(next);
-          case TERMINATED -> {}
+          case TERMINATED -> parser.unregister(next);
           default -> active.set(kept++, next);
         }
         if (++i < activeSize) {
@@ -113,12 +114,15 @@ final class WebSocketComponentManager {
     }
   }
 
-  /** Removes the channels without consumers, which attach again when one is added. */
+  /**
+   * Removes the channels without consumers, which attach again when one is added. Removes each one once unregistered
+   * from the parser: if that fails, it stays for the next heartbeat to detach again.
+   */
   void detachUnused(BaseWebSocketApi api, IWebSocketMessageParser parser) {
     for (int i = idle.size() - 1; i >= 0; i--) {
       if (idle.get(i) instanceof BaseWebSocketChannel<?, ?, ?> channel && channel.detach(api)) {
-        idle.remove(i);
         parser.unregister(channel);
+        idle.remove(i);
       }
     }
   }
@@ -147,18 +151,20 @@ final class WebSocketComponentManager {
       }
   }
 
-  void afterDisconnect() {
-    afterDisconnect(active);
-    afterDisconnect(idle);
+  void afterDisconnect(IWebSocketMessageParser parser) {
+    afterDisconnect(active, parser);
+    afterDisconnect(idle, parser);
   }
 
   // Every component has to hear of it, or it would not subscribe again: iterates over a copy, as callbacks may attach
-  // or detach components, and goes on after a failed one.
-  private static void afterDisconnect(List<IWebSocketComponent> components) {
+  // or detach components, and goes on after a failed one. Drops the terminated ones once unregistered from the parser:
+  // if that fails, one stays for the next refresh to unregister.
+  private static void afterDisconnect(List<IWebSocketComponent> components, IWebSocketMessageParser parser) {
     for (IWebSocketComponent component : List.copyOf(components)) {
       try {
         component.afterDisconnect();
         if (component.getState() == TERMINATED) {
+          parser.unregister(component);
           components.removeIf(next -> next == component);
         }
       } catch (RuntimeException | Error e) {
