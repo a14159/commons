@@ -259,7 +259,9 @@ public abstract class BaseWebSocketApi implements IWebSocketApi, AutoCloseable {
             liveKeeper.onHeartbeat(session);
           } catch (WebSocketSessionInactiveException e) {
             log.warn("WebSocket session #{} is inactive {}", connectionId, e.getMessage());
-            session.close();
+            // Not a graceful close: a silent peer does not answer it, so OkHttp would wait out its close timeout while
+            // sends fail and the channels still report subscribed. On cancel, onFailure() resets them right away.
+            session.cancel();
             return;
           }
         }

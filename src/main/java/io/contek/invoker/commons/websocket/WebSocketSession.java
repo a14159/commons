@@ -49,4 +49,9 @@ public final class WebSocketSession {
   void close() {
     ws.close(1000, null);
   }
+
+  /** Drops the connection at once, without the close handshake. OkHttp then reports it as a failure. */
+  void cancel() {
+    ws.cancel();
+  }
 }
