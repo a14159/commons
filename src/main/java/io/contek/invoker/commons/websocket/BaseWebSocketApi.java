@@ -378,7 +378,14 @@ public abstract class BaseWebSocketApi implements IWebSocketApi, AutoCloseable {
     if (session != null) {
       session.close();
     }
+    afterClose();
   }
+
+  /**
+   * Called once, at the end of {@link #close()}. An API that routes some of its channels through other APIs closes
+   * them here: otherwise their heartbeat threads outlive it.
+   */
+  protected void afterClose() {}
 
   /** Serves one connection. */
   @ThreadSafe
